@@ -11,7 +11,7 @@ services:
       - "8761:8761"
     environment:
       DOCKER_TLS_CERTDIR: ""
-    command: ["--host=tcp://0.0.0.0:2375", "--insecure-registry=nexus:8083"]
+    command: ["--host=tcp://0.0.0.0:2375", "--insecure-registry=nexus:8012"]
     volumes:
       - docker_data:/var/lib/docker
     healthcheck:

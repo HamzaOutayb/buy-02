@@ -1,72 +1,29 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<!--
-  Maven settings.xml – used by Jenkins to authenticate against Nexus.
-  Mount this file into the Jenkins container or reference it with
-  -s jenkins/settings.xml when calling ./mvnw.
-
-  Credentials are injected at runtime from environment variables or
-  Jenkins credentials (nexus-credentials / nexus-username).
--->
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
-          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0
-                              https://maven.apache.org/xsd/settings-1.2.0.xsd">
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+    <servers>
+        <server>
+            <id>nexus</id>
+            <username>${env.NEXUS_USERNAME}</username>
+            <password>${env.NEXUS_PASSWORD}</password>
+        </server>
+        <server>
+            <id>nexus-releases</id>
+            <username>${env.NEXUS_USERNAME}</username>
+            <password>${env.NEXUS_PASSWORD}</password>
+        </server>
 
-  <!-- ─── Nexus server credentials ─── -->
-  <servers>
-    <server>
-      <id>nexus-releases</id>
-      <username>${env.NEXUS_USERNAME}</username>
-      <password>${env.NEXUS_PASSWORD}</password>
-    </server>
-    <server>
-      <id>nexus-snapshots</id>
-      <username>${env.NEXUS_USERNAME}</username>
-      <password>${env.NEXUS_PASSWORD}</password>
-    </server>
-    <server>
-      <!-- Used by the maven-group proxy mirror below -->
-      <id>nexus-public</id>
-      <username>${env.NEXUS_USERNAME}</username>
-      <password>${env.NEXUS_PASSWORD}</password>
-    </server>
-  </servers>
-
-  <!-- ─── Route ALL dependency resolution through Nexus ─── -->
-  <mirrors>
-    <mirror>
-      <id>nexus-public</id>
-      <mirrorOf>*</mirrorOf>
-      <name>Nexus Public Group</name>
-      <!-- docker-compose service name resolves inside the Jenkins network -->
-      <url>http://nexus:8081/repository/maven-public/</url>
-    </mirror>
-  </mirrors>
-
-  <profiles>
-    <profile>
-      <id>nexus</id>
-      <repositories>
-        <repository>
-          <id>nexus-public</id>
-          <url>http://nexus:8081/repository/maven-public/</url>
-          <releases><enabled>true</enabled></releases>
-          <snapshots><enabled>true</enabled></snapshots>
-        </repository>
-      </repositories>
-      <pluginRepositories>
-        <pluginRepository>
-          <id>nexus-public</id>
-          <url>http://nexus:8081/repository/maven-public/</url>
-          <releases><enabled>true</enabled></releases>
-          <snapshots><enabled>true</enabled></snapshots>
-        </pluginRepository>
-      </pluginRepositories>
-    </profile>
-  </profiles>
-
-  <activeProfiles>
-    <activeProfile>nexus</activeProfile>
-  </activeProfiles>
-
+        <server>
+            <id>nexus-snapshots</id>
+            <username>${env.NEXUS_USERNAME}</username>
+            <password>${env.NEXUS_PASSWORD}</password>
+        </server>
+    </servers>
+    <mirrors>
+        <mirror>
+            <id>nexus</id>
+            <mirrorOf>*</mirrorOf>
+            <url>http://nexus:8081/repository/maven-public/</url>
+        </mirror>
+    </mirrors>
 </settings>
