@@ -17,13 +17,12 @@ pipeline {
         pollSCM('* * * * *')
     }
 
-    // ── All backend microservices ──────────────────────────────────────────────
     environment {
         SERVICES            = 'server gateway userService productService mediaService orderService'
         IMAGE_NAMESPACE     = 'mr-jenk'
         NEXUS_HOST          = 'nexus:8081'
-        NEXUS_DOCKER_PORT   = '8083'   // hosted Docker repo port on Nexus
-        NEXUS_REGISTRY      = "${NEXUS_HOST}:${NEXUS_DOCKER_PORT}"
+        NEXUS_DOCKER_PORT   = '8012'
+        NEXUS_REGISTRY      = "nexus:${NEXUS_DOCKER_PORT}"
         NEXUS_MAVEN_PUBLIC  = "http://${NEXUS_HOST}/repository/maven-public/"
         NEXUS_MAVEN_SNAP    = "http://${NEXUS_HOST}/repository/maven-snapshots/"
         NEXUS_MAVEN_REL     = "http://${NEXUS_HOST}/repository/maven-releases/"
@@ -32,14 +31,12 @@ pipeline {
 
     stages {
 
-        // ── 1. Checkout ───────────────────────────────────────────────────────
         stage('Checkout') {
             steps {
                 checkout scm
             }
         }
 
-        // ── 2. Frontend unit tests ────────────────────────────────────────────
         stage('Frontend unit tests') {
             steps {
                 dir('frontend') {
@@ -50,7 +47,6 @@ pipeline {
             }
         }
 
-        // ── 3. Backend unit tests + JaCoCo coverage ───────────────────────────
         stage('Backend unit tests') {
             steps {
                 withCredentials([
@@ -78,7 +74,6 @@ pipeline {
             }
         }
 
-        // ── 4. SonarQube analysis (all services, sequential) ─────────────────
         stage('SonarQube analysis') {
             steps {
                 withCredentials([
@@ -117,7 +112,6 @@ pipeline {
             }
         }
 
-        // ── 5. Maven deploy → Nexus (JAR artifacts) ───────────────────────────
         stage('Publish JARs to Nexus') {
             steps {
                 withCredentials([
@@ -140,7 +134,6 @@ pipeline {
             }
         }
 
-        // ── 6. Build & push Docker images → Nexus Docker registry ────────────
         stage('Build & Push Docker images') {
             steps {
                 withCredentials([
@@ -179,7 +172,6 @@ pipeline {
             }
         }
 
-        // ── 7. Deploy (pull images from Nexus, start containers) ─────────────
         stage('Deployment') {
             steps {
                 withCredentials([
