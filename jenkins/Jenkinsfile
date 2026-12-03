@@ -20,7 +20,7 @@ pipeline {
     environment {
         SERVICES            = 'server gateway userService productService mediaService orderService'
         IMAGE_NAMESPACE     = 'mr-jenk'
-        NEXUS_HOST          = 'http://nexus:8081'
+        NEXUS_HOST          = 'nexus:8081'
         NEXUS_DOCKER_PORT   = '8012'
         NEXUS_REGISTRY      = "nexus:${NEXUS_DOCKER_PORT}"
         NEXUS_MAVEN_PUBLIC  = "http://${NEXUS_HOST}/repository/maven-public/"
