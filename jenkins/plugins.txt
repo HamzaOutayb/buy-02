@@ -10,3 +10,4 @@ coverage
 github
 github-branch-source
 workflow-multibranch
+nexus-artifact-uploader

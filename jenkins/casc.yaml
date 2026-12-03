@@ -27,6 +27,12 @@ credentials:
               username: "${GITHUB_USERNAME}"
               password: "${GITHUB_TOKEN}"
               description: GitHub API access for Jenkins
+          - usernamePassword:
+              scope: GLOBAL
+              id: nexus-credentials
+              username: "${NEXUS_USERNAME}"
+              password: "${NEXUS_PASSWORD}"
+              description: Nexus Repository Manager credentials (Maven deploy + Docker push)
 
 tool:
   nodejs:
