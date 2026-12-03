@@ -8,21 +8,38 @@ pipeline {
     options {
         skipDefaultCheckout(true)
         timestamps()
-        timeout(time: 30, unit: 'MINUTES')
+        timeout(time: 60, unit: 'MINUTES')
         disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '20', daysToKeepStr: '30'))
     }
 
     triggers {
         pollSCM('* * * * *')
     }
 
+    // ── All backend microservices ──────────────────────────────────────────────
+    environment {
+        SERVICES            = 'server gateway userService productService mediaService orderService'
+        IMAGE_NAMESPACE     = 'mr-jenk'
+        NEXUS_HOST          = 'nexus:8081'
+        NEXUS_DOCKER_PORT   = '8083'   // hosted Docker repo port on Nexus
+        NEXUS_REGISTRY      = "${NEXUS_HOST}:${NEXUS_DOCKER_PORT}"
+        NEXUS_MAVEN_PUBLIC  = "http://${NEXUS_HOST}/repository/maven-public/"
+        NEXUS_MAVEN_SNAP    = "http://${NEXUS_HOST}/repository/maven-snapshots/"
+        NEXUS_MAVEN_REL     = "http://${NEXUS_HOST}/repository/maven-releases/"
+        MVN_SETTINGS        = 'jenkins/settings.xml'
+    }
+
     stages {
+
+        // ── 1. Checkout ───────────────────────────────────────────────────────
         stage('Checkout') {
             steps {
                 checkout scm
             }
         }
 
+        // ── 2. Frontend unit tests ────────────────────────────────────────────
         stage('Frontend unit tests') {
             steps {
                 dir('frontend') {
@@ -33,50 +50,149 @@ pipeline {
             }
         }
 
+        // ── 3. Backend unit tests + JaCoCo coverage ───────────────────────────
         stage('Backend unit tests') {
             steps {
-                sh '''
-                    set -eu
-                    : "${JWT_SECRET:?Set JWT_SECRET in jenkins/.env}"
-                    : "${MONGODB_URI:?Set MONGODB_URI in jenkins/.env}"
-                    : "${CLOUDINARY_API_KEY:?Set CLOUDINARY_API_KEY in jenkins/.env}"
-                    : "${CLOUDINARY_API_SECRET:?Set CLOUDINARY_API_SECRET in jenkins/.env}"
-                    : "${SERVER_SSL_KEY_STORE_PASSWORD:?Set SERVER_SSL_KEY_STORE_PASSWORD in jenkins/.env}"
-                    export SPRING_KAFKA_LISTENER_AUTO_STARTUP=false
+                withCredentials([
+                    usernamePassword(credentialsId: 'nexus-credentials',
+                                     usernameVariable: 'NEXUS_USERNAME',
+                                     passwordVariable: 'NEXUS_PASSWORD')
+                ]) {
+                    sh '''
+                        set -eu
+                        : "${JWT_SECRET:?Set JWT_SECRET in jenkins/.env}"
+                        : "${MONGODB_URI:?Set MONGODB_URI in jenkins/.env}"
+                        : "${CLOUDINARY_API_KEY:?Set CLOUDINARY_API_KEY in jenkins/.env}"
+                        : "${CLOUDINARY_API_SECRET:?Set CLOUDINARY_API_SECRET in jenkins/.env}"
+                        : "${SERVER_SSL_KEY_STORE_PASSWORD:?Set SERVER_SSL_KEY_STORE_PASSWORD in jenkins/.env}"
+                        export SPRING_KAFKA_LISTENER_AUTO_STARTUP=false
 
-                    for service in server gateway userService productService mediaService orderService; do
-                        echo "Testing backend/${service} and generating JaCoCo coverage"
-                        (cd "backend/${service}" && ./mvnw -B -ntp clean test jacoco:report)
-                    done
-                '''
+                        for service in $SERVICES; do
+                            echo "──── Testing backend/${service} ────"
+                            (cd "backend/${service}" && \
+                             ./mvnw -B -ntp -s "../../${MVN_SETTINGS}" \
+                                    clean test jacoco:report)
+                        done
+                    '''
+                }
             }
         }
 
-        stage('Backend SonarQube analysis 1') {
+        // ── 4. SonarQube analysis (all services, sequential) ─────────────────
+        stage('SonarQube analysis') {
             steps {
-                script {
-                    for (service in ['gateway', 'userService', 'productService', 'mediaService', 'server', 'orderService']) {
-                        echo "Analyzing backend/${service}"
-                        sh 'find backend -type f -path "*/target/sonar/report-task.txt" -delete'
-                        withSonarQubeEnv('SonarQube') {
-                            dir("backend/${service}") {
-                                sh "./mvnw -B -ntp org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Dsonar.projectKey=buy-02-${service} -Dsonar.projectName=buy-02-${service} -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml"
-                            }
-                        }
+                withCredentials([
+                    usernamePassword(credentialsId: 'nexus-credentials',
+                                     usernameVariable: 'NEXUS_USERNAME',
+                                     passwordVariable: 'NEXUS_PASSWORD')
+                ]) {
+                    script {
+                        def services = env.SERVICES.split(' ')
+                        for (service in services) {
+                            echo "──── Sonar: backend/${service} ────"
+                            sh 'find backend -type f -path "*/target/sonar/report-task.txt" -delete'
 
-                        timeout(time: 5, unit: 'MINUTES') {
-                            def qualityGate = waitForQualityGate(abortPipeline: false)
-                            if (!qualityGate || qualityGate.status != 'OK') {
-                                error "SonarQube quality gate failed for ${service}: ${qualityGate?.status ?: 'unknown'}"
+                            withSonarQubeEnv('SonarQube') {
+                                dir("backend/${service}") {
+                                    sh """
+                                        ./mvnw -B -ntp \
+                                            -s "../../${MVN_SETTINGS}" \
+                                            org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+                                            -Dsonar.projectKey=buy-02-${service} \
+                                            -Dsonar.projectName='buy-02 ${service}' \
+                                            -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
+                                    """
+                                }
+                            }
+
+                            timeout(time: 5, unit: 'MINUTES') {
+                                def qg = waitForQualityGate(abortPipeline: false)
+                                if (!qg || qg.status != 'OK') {
+                                    error "Quality gate FAILED for ${service}: ${qg?.status ?: 'unknown'}"
+                                }
                             }
                         }
                     }
                 }
             }
         }
-        
+
+        // ── 5. Maven deploy → Nexus (JAR artifacts) ───────────────────────────
+        stage('Publish JARs to Nexus') {
+            steps {
+                withCredentials([
+                    usernamePassword(credentialsId: 'nexus-credentials',
+                                     usernameVariable: 'NEXUS_USERNAME',
+                                     passwordVariable: 'NEXUS_PASSWORD')
+                ]) {
+                    sh '''
+                        set -eu
+                        export SPRING_KAFKA_LISTENER_AUTO_STARTUP=false
+
+                        for service in $SERVICES; do
+                            echo "──── Deploying JAR: backend/${service} ────"
+                            (cd "backend/${service}" && \
+                             ./mvnw -B -ntp -s "../../${MVN_SETTINGS}" \
+                                    clean deploy -DskipTests)
+                        done
+                    '''
+                }
+            }
+        }
+
+        // ── 6. Build & push Docker images → Nexus Docker registry ────────────
+        stage('Build & Push Docker images') {
+            steps {
+                withCredentials([
+                    usernamePassword(credentialsId: 'nexus-credentials',
+                                     usernameVariable: 'NEXUS_USERNAME',
+                                     passwordVariable: 'NEXUS_PASSWORD')
+                ]) {
+                    sh '''
+                        set -eu
+
+                        # ── Log in to the Nexus Docker hosted registry ──
+                        echo "$NEXUS_PASSWORD" | \
+                            docker login "${NEXUS_REGISTRY}" \
+                                   -u "$NEXUS_USERNAME" --password-stdin
+
+                        TAG="${BUILD_NUMBER}"
+
+                        for service in server gateway userService productService mediaService orderService; do
+                            # Map service dir → image name (lowercase)
+                            img=$(echo "$service" | tr '[:upper:]' '[:lower:]')
+                            echo "──── Docker build: ${img} (build #${TAG}) ────"
+
+                            docker build \
+                                --file "backend/${service}/Dockerfile" \
+                                --tag  "${NEXUS_REGISTRY}/buy-02/${img}:${TAG}" \
+                                --tag  "${NEXUS_REGISTRY}/buy-02/${img}:latest" \
+                                "backend/${service}"
+
+                            docker push "${NEXUS_REGISTRY}/buy-02/${img}:${TAG}"
+                            docker push "${NEXUS_REGISTRY}/buy-02/${img}:latest"
+                        done
+
+                        docker logout "${NEXUS_REGISTRY}" || true
+                    '''
+                }
+            }
+        }
+
+        // ── 7. Deploy (pull images from Nexus, start containers) ─────────────
         stage('Deployment') {
             steps {
+                withCredentials([
+                    usernamePassword(credentialsId: 'nexus-credentials',
+                                     usernameVariable: 'NEXUS_USERNAME',
+                                     passwordVariable: 'NEXUS_PASSWORD')
+                ]) {
+                    sh '''
+                        echo "$NEXUS_PASSWORD" | \
+                            docker login "${NEXUS_REGISTRY}" \
+                                   -u "$NEXUS_USERNAME" --password-stdin
+                    '''
+                }
                 sh 'sh jenkins/deploy.sh'
             }
         }
@@ -84,22 +200,25 @@ pipeline {
 
     post {
         always {
-            junit testResults: 'backend/**/target/surefire-reports/TEST-*.xml', allowEmptyResults: true
-            recordCoverage tools: [[parser: 'JACOCO', pattern: 'backend/**/target/site/jacoco/jacoco.xml']]
+            junit testResults: 'backend/**/target/surefire-reports/TEST-*.xml',
+                  allowEmptyResults: true
+            recordCoverage tools: [[parser: 'JACOCO',
+                                    pattern: 'backend/**/target/site/jacoco/jacoco.xml']]
         }
         success {
-            archiveArtifacts artifacts: 'frontend/dist/**,backend/*/target/*.jar', allowEmptyArchive: true
+            archiveArtifacts artifacts: 'frontend/dist/**,backend/*/target/*.jar',
+                             allowEmptyArchive: true
             script {
                 if (env.CI_EMAIL_TO) {
                     try {
                         emailext(
                             to: env.CI_EMAIL_TO,
-                            subject: "SUCCESS: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
+                            subject: "✅ SUCCESS: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
                             body: "Build succeeded.\n\n${env.BUILD_URL}",
                             mimeType: 'text/plain'
                         )
                     } catch (ignored) {
-                        echo 'The success notification could not be sent; check the Jenkins SMTP settings.'
+                        echo 'Success notification could not be sent; check Jenkins SMTP settings.'
                     }
                 } else {
                     echo 'Set CI_EMAIL_TO in jenkins/.env to receive build notifications.'
@@ -112,12 +231,12 @@ pipeline {
                     try {
                         emailext(
                             to: env.CI_EMAIL_TO,
-                            subject: "FAILURE: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
-                            body: "Build failed. Check the Jenkins console output for details.\n\n${env.BUILD_URL}",
+                            subject: "❌ FAILURE: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
+                            body: "Build failed. Check the console output for details.\n\n${env.BUILD_URL}",
                             mimeType: 'text/plain'
                         )
                     } catch (ignored) {
-                        echo 'The failure notification could not be sent; check the Jenkins SMTP settings.'
+                        echo 'Failure notification could not be sent; check Jenkins SMTP settings.'
                     }
                 } else {
                     echo 'Set CI_EMAIL_TO in jenkins/.env to receive build notifications.'

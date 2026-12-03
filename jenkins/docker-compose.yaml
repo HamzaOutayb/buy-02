@@ -11,7 +11,7 @@ services:
       - "8761:8761"
     environment:
       DOCKER_TLS_CERTDIR: ""
-    command: ["--host=tcp://0.0.0.0:2375"]
+    command: ["--host=tcp://0.0.0.0:2375", "--insecure-registry=nexus:8083"]
     volumes:
       - docker_data:/var/lib/docker
     healthcheck:
@@ -30,6 +30,10 @@ services:
     depends_on:
       docker:
         condition: service_healthy
+      nexus:
+        condition: service_started
+      sonarqube:
+        condition: service_started
     ports:
       - "8079:8080"
       - "50000:50000"
@@ -43,11 +47,16 @@ services:
       - jenkins_home:/var/jenkins_home
       - ./casc.yaml:/var/jenkins_home/casc.yaml:ro
       - ./plugins.txt:/usr/share/jenkins/ref/plugins.txt:ro
+      - ./settings.xml:/var/jenkins_home/settings.xml:ro
 
   sonarqube:
     image: sonarqube:community
+    container_name: sonarqube
+    restart: unless-stopped
     ports:
       - "9090:9000"
+    environment:
+      SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
     volumes:
       - sonarqube_data:/opt/sonarqube/data
       - sonarqube_extensions:/opt/sonarqube/extensions
@@ -60,7 +69,8 @@ services:
     volumes:
       - nexus-data:/nexus-data
     ports:
-      - "8099:8081"
+      - "8099:8081"   # Nexus web UI / Maven API
+      - "8083:8083"   # Docker hosted repository
 
 volumes:
   docker_data:
