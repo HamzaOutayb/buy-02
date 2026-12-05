@@ -28,7 +28,7 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        NEXUS_DOCKER_PROXY: ${NEXUS_DOCKER_PROXY:-localhost:8084}
+        NEXUS_DOCKER_PROXY: ${NEXUS_DOCKER_PROXY:-localhost:8009}
     image: mr-jenk/jenkins:dind
     container_name: jenkins
     restart: unless-stopped

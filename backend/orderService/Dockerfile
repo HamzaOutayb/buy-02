@@ -1,4 +1,4 @@
-ARG NEXUS_DOCKER_PROXY=localhost:8084
+ARG NEXUS_DOCKER_PROXY=localhost:8009
 FROM ${NEXUS_DOCKER_PROXY}/library/maven:3.9-eclipse-temurin-17 AS build
 
 WORKDIR /app

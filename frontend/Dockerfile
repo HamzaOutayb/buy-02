@@ -1,4 +1,4 @@
-ARG NEXUS_DOCKER_PROXY=localhost:8084
+ARG NEXUS_DOCKER_PROXY=localhost:8009
 FROM ${NEXUS_DOCKER_PROXY}/library/node:22-alpine AS build
 
 WORKDIR /app
