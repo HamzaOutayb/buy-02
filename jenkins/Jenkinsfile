@@ -143,74 +143,14 @@ pipeline {
                                          passwordVariable: 'NEXUS_PASSWORD')
                     ]) {
                         script {
-                            env.DOCKER_IMAGE_VERSION = sh(
-                                script: '''
-                                    node -e '
-                                    const imagePaths = new Set([
-                                        "buy-02/server",
-                                        "buy-02/gateway",
-                                        "buy-02/userservice",
-                                        "buy-02/productservice",
-                                        "buy-02/mediaservice",
-                                        "buy-02/orderservice"
-                                    ]);
-                                    const auth = Buffer.from(
-                                        `${process.env.NEXUS_USERNAME}:${process.env.NEXUS_PASSWORD}`
-                                    ).toString("base64");
-                                    let continuationToken;
-                                    let highestVersion = 0n;
-
-                                    (async () => {
-                                        do {
-                                            const url = new URL(
-                                                `http://${process.env.NEXUS_HOST}/service/rest/v1/search`
-                                            );
-                                            url.searchParams.set("repository", "docker-hosted");
-                                            url.searchParams.set("format", "docker");
-                                            if (continuationToken) {
-                                                url.searchParams.set("continuationToken", continuationToken);
-                                            }
-
-                                            const response = await fetch(url, {
-                                                headers: { Authorization: `Basic ${auth}` }
-                                            });
-                                            if (!response.ok) {
-                                                throw new Error(`Nexus tag search failed: HTTP ${response.status}`);
-                                            }
-
-                                            const page = await response.json();
-                                            if (!Array.isArray(page.items)) {
-                                                throw new Error("Nexus returned an invalid Docker tag search result");
-                                            }
-
-                                            for (const component of page.items) {
-                                                const name = component.name || "";
-                                                const path = component.group && !name.startsWith(`${component.group}/`)
-                                                    ? `${component.group}/${name}`
-                                                    : name;
-                                                if (imagePaths.has(path) && /^[0-9]+$/.test(component.version || "")) {
-                                                    const version = BigInt(component.version);
-                                                    if (version > highestVersion) highestVersion = version;
-                                                }
-                                            }
-
-                                            continuationToken = page.continuationToken;
-                                        } while (continuationToken);
-
-                                        console.log((highestVersion + 1n).toString());
-                                    })().catch((error) => {
-                                        console.error(error.message);
-                                        process.exitCode = 1;
-                                    });
-                                    '
-                                ''',
-                                returnStdout: true
-                            ).trim()
-
-                            if (!(env.DOCKER_IMAGE_VERSION ==~ /[0-9]+/)) {
-                                error "Invalid Nexus-derived Docker image version: ${env.DOCKER_IMAGE_VERSION}"
+                            def versionFile = 'jenkins/image-version.txt'
+                            def currentVersion = readFile(file: versionFile).trim()
+                            if (!(currentVersion ==~ /[0-9]+/)) {
+                                error "Invalid Docker image version in ${versionFile}: ${currentVersion}"
                             }
+                            env.DOCKER_IMAGE_VERSION = (new BigInteger(currentVersion) + BigInteger.ONE).toString()
                             env.IMAGE_TAG = env.DOCKER_IMAGE_VERSION
+                            writeFile(file: versionFile, text: "${env.DOCKER_IMAGE_VERSION}\n")
 
                             sh '''
                                 set -eu

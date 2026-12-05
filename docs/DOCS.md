@@ -136,18 +136,20 @@ use a local Maven settings file with a Nexus URL reachable from that machine.
 The Jenkins pipeline pushes images directly to the `docker-hosted` repository
 through its connector on port `8012`. The registry address used by the
 pipeline is `nexus:8012`. The Docker-in-Docker daemon trusts this HTTP registry
-as an insecure registry. The hosted repository can reject overwrites;
-therefore, CI looks up the highest numeric tag already published for its six
-images and publishes the next number. The same numeric version is used for
-all six images; `latest` remains a local deployment alias and is not pushed to
-Nexus.
+as an insecure registry. The current numeric image version is stored in
+[`jenkins/image-version.txt`](../jenkins/image-version.txt). The pipeline
+increments it for each publish and uses the same tag for all six images;
+`latest` remains a local deployment alias and is not pushed to Nexus. The
+file starts at `0` for a new registry; before switching an existing registry,
+set it to the highest numeric tag already published. The pipeline changes this
+file only in its workspace, so commit or otherwise preserve the updated file
+after a build to carry the version forward.
 
 ### Publish a Docker image
 
 The following example builds and pushes the `userService` image. The pipeline
-uses the next numeric tag found from the Nexus `docker-hosted` repository,
-starting at `1` when no numeric tags exist. A Jenkins lock serializes version
-lookup and publishing across branches.
+reads and increments the version file (starting at `1`) while holding a Jenkins
+lock that serializes publishing across branches.
 
 ```bash
 export NEXUS_USERNAME=jenkins
