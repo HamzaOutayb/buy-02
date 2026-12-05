@@ -135,10 +135,10 @@ use a local Maven settings file with a Nexus URL reachable from that machine.
 
 The Jenkins pipeline pushes images directly to the `docker-hosted` repository
 through its connector on port `8012`. The registry address used by the
-pipeline is `nexus:8012`. The Docker-in-Docker daemon is configured to trust
-this HTTP registry as an insecure registry. The hosted repository can reject
-overwrites; therefore, CI publishes immutable build-number tags rather than
-overwriting `latest`.
+pipeline is `nexus:8012`. The Docker-in-Docker daemon trusts this HTTP registry
+as an insecure registry. The hosted repository can reject overwrites;
+therefore, CI publishes immutable build-number tags rather than overwriting
+`latest`.
 
 ### Publish a Docker image
 
@@ -189,28 +189,25 @@ the repository.
 
 ### Docker Hub proxy and pull-through behavior
 
-For base images or other upstream images, use the connector for `docker-group`
-and configure that group with both `docker-hosted` and `docker-proxy`. The
-proxy repository must point to Docker Hub. Use a separate connector port for
-the group; `8012` is reserved for the hosted push endpoint in this setup.
+The Docker-in-Docker daemon used by Jenkins is configured with
+`nexus:8011` as its Docker registry mirror. Configure this connector for the
+`docker-proxy` repository, and configure that proxy to target Docker Hub.
+Docker Hub image references in Dockerfiles and Compose files can remain
+unqualified (for example, `maven:3.9-eclipse-temurin-17`): their pulls go
+through Nexus, which fetches and caches a missing image from Docker Hub.
+Port `8012` remains the hosted push endpoint.
 
-For example, after configuring the group connector, a pull can use its
-connector port:
+The `docker-group` repository should include both `docker-hosted` and
+`docker-proxy`. Its connector on port `8013` is available for explicitly
+addressed pulls, for example:
 
 ```bash
-docker pull nexus:<DOCKER_GROUP_PORT>/library/maven:3.9-eclipse-temurin-17
+docker pull nexus:8013/library/maven:3.9-eclipse-temurin-17
 ```
 
-When the requested image is not in the hosted repository or proxy cache,
-Nexus's Docker proxy fetches it from Docker Hub and caches it. The fallback is
-performed by the Nexus proxy/group, not by Docker automatically retrying
-Docker Hub after a failed request to the hosted-only `nexus:8012` endpoint.
-
-The current service Dockerfiles still name their build images directly (for
-example, `maven:3.9-eclipse-temurin-17`). Updating each Dockerfile to use the
-Nexus Docker-group endpoint is a follow-up; until then, their base-image pulls
-do not go through the Nexus proxy. Use the actual connector port and image
-path configured for `docker-group` when making that change.
+The mirror only applies to pulls made by the Jenkins Docker-in-Docker daemon.
+It does not configure the separate Docker daemon used to start the Jenkins
+Compose stack itself.
 
 ## Jenkins CI/CD publishing workflow
 
@@ -223,11 +220,13 @@ pipeline:
 3. Runs Maven `clean deploy` for each backend service using
    `jenkins/settings.xml`. Snapshot artifacts go to `maven-snapshots`;
    release versions go to `maven-releases`.
-4. Logs in to `nexus:8012`, builds the six backend images, and pushes each to
+4. Builds the six backend images, pulling their base images through the Nexus
+   Docker proxy, then logs in to `nexus:8012` and pushes each to
    `docker-hosted` with its Jenkins build-number tag. Image names use the
    lowercase service directory, for example
    `nexus:8012/buy-02/userservice:10`.
-5. Runs `jenkins/deploy.sh`.
+5. Runs `jenkins/deploy.sh`; Docker Hub images used by its Compose deployment
+   are also pulled through the Nexus proxy.
 
 At present, `deploy.sh` builds backend and frontend images locally and starts
 those locally built images; it does not deploy the just-pushed Nexus tags.
