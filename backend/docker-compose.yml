@@ -2,7 +2,10 @@ services:
   server:
     hostname: server
     image: ${IMAGE_NAMESPACE:-mr-jenk}/server:${IMAGE_TAG:-latest}
-    build: ./server
+    build:
+      context: ./server
+      args:
+        NEXUS_DOCKER_PROXY: ${NEXUS_DOCKER_PROXY:-localhost:8084}
     ports:
       - "8761:8761"
     depends_on:
@@ -11,7 +14,10 @@ services:
   user:
     hostname: user
     image: ${IMAGE_NAMESPACE:-mr-jenk}/user:${IMAGE_TAG:-latest}
-    build: ./userService
+    build:
+      context: ./userService
+      args:
+        NEXUS_DOCKER_PROXY: ${NEXUS_DOCKER_PROXY:-localhost:8084}
     ports:
       - "8081"
     depends_on:
@@ -23,7 +29,10 @@ services:
   product:
     hostname: product
     image: ${IMAGE_NAMESPACE:-mr-jenk}/product:${IMAGE_TAG:-latest}
-    build: ./productService
+    build:
+      context: ./productService
+      args:
+        NEXUS_DOCKER_PROXY: ${NEXUS_DOCKER_PROXY:-localhost:8084}
     ports:
       - "8082"
     depends_on:
@@ -36,7 +45,10 @@ services:
   media:
     hostname: media
     image: ${IMAGE_NAMESPACE:-mr-jenk}/media:${IMAGE_TAG:-latest}
-    build: ./mediaService
+    build:
+      context: ./mediaService
+      args:
+        NEXUS_DOCKER_PROXY: ${NEXUS_DOCKER_PROXY:-localhost:8084}
     ports:
       - "8083"
     depends_on:
@@ -51,7 +63,10 @@ services:
   order:
     hostname: order
     image: ${IMAGE_NAMESPACE:-mr-jenk}/order:${IMAGE_TAG:-latest}
-    build: ./orderService
+    build:
+      context: ./orderService
+      args:
+        NEXUS_DOCKER_PROXY: ${NEXUS_DOCKER_PROXY:-localhost:8084}
     ports:
       - "8084"
     depends_on:
@@ -65,7 +80,10 @@ services:
   gateway:
     hostname: gatewat
     image: ${IMAGE_NAMESPACE:-mr-jenk}/gateway:${IMAGE_TAG:-latest}
-    build: ./gateway
+    build:
+      context: ./gateway
+      args:
+        NEXUS_DOCKER_PROXY: ${NEXUS_DOCKER_PROXY:-localhost:8084}
     ports:
       - "8080:8080"
     depends_on:

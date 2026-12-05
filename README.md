@@ -145,9 +145,11 @@ The API Gateway (`http://localhost:8080`) serves as the single entry point.
 
 ### 1. Start Backend Services
 
+Dockerfile builds use the Nexus Docker proxy at `localhost:8084`; configure and start the proxy before building.
+
 ```bash
 cd backend
-docker compose up --build
+./start.sh
 ```
 
 ### 2. Start the Angular Frontend
@@ -282,7 +284,7 @@ The project follows CI/CD and code quality practices.
 2. **Build:** Parallel builds of all microservices and frontend.
 3. **Test:** Unit and integration tests with JaCoCo XML reports.
 4. **Quality Gate:** SonarQube analysis for security vulnerabilities, code smells, duplication, and test coverage.
-5. **Package & Deploy:** Containerization and deployment preparation.
+5. **Package & Deploy:** Build and publish application images to the Nexus Docker hosted repository.
 
 ### Running Jenkins & SonarQube Locally
 
@@ -295,8 +297,16 @@ Update `jenkins/.env` with your credentials and `SONAR_TOKEN`.
 Then start the environment:
 
 ```bash
+docker compose -f jenkins/docker-compose.yaml up -d nexus
+```
+
+Configure a Nexus Docker proxy repository with remote URL `https://registry-1.docker.io` and HTTP connector port `8084`. Nexus then serves cached Docker Hub images and fetches missing ones upstream. Once the proxy is ready, build and start the remaining services:
+
+```bash
 docker compose -f jenkins/docker-compose.yaml up --build
 ```
+
+Dockerfiles use `NEXUS_DOCKER_PROXY` (default `localhost:8084`); Jenkins builds use `nexus:8084` from inside the Compose network. For local builds through an HTTP connector, configure the Docker daemon to allow that insecure registry or enable TLS on the Nexus connector.
 
 ### Access CI/CD Tools
 

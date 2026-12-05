@@ -10,6 +10,7 @@ pipeline {
         timestamps()
         timeout(time: 60, unit: 'MINUTES')
         disableConcurrentBuilds()
+        // last 20 builds, or 30 days, whichever is reached first
         buildDiscarder(logRotator(numToKeepStr: '20', daysToKeepStr: '30'))
     }
 
@@ -21,8 +22,9 @@ pipeline {
         SERVICES            = 'server gateway userService productService mediaService orderService'
         IMAGE_NAMESPACE     = 'mr-jenk'
         NEXUS_HOST          = 'nexus:8081'
-        NEXUS_DOCKER_PORT   = '8012'
+        NEXUS_DOCKER_PORT   = '8083'
         NEXUS_REGISTRY      = "nexus:${NEXUS_DOCKER_PORT}"
+        NEXUS_DOCKER_PROXY  = 'nexus:8084'
         NEXUS_MAVEN_PUBLIC  = "http://${NEXUS_HOST}/repository/maven-public/"
         NEXUS_MAVEN_SNAP    = "http://${NEXUS_HOST}/repository/maven-snapshots/"
         NEXUS_MAVEN_REL     = "http://${NEXUS_HOST}/repository/maven-releases/"
@@ -152,11 +154,17 @@ pipeline {
                         TAG="${BUILD_NUMBER}"
 
                         for service in server gateway userService productService mediaService orderService; do
-                            # Map service dir → image name (lowercase)
-                            img=$(echo "$service" | tr '[:upper:]' '[:lower:]')
+                            case "$service" in
+                                userService) img=user ;;
+                                productService) img=product ;;
+                                mediaService) img=media ;;
+                                orderService) img=order ;;
+                                *) img="$service" ;;
+                            esac
                             echo "──── Docker build: ${img} (build #${TAG}) ────"
 
                             docker build \
+                                --build-arg "NEXUS_DOCKER_PROXY=${NEXUS_DOCKER_PROXY}" \
                                 --file "backend/${service}/Dockerfile" \
                                 --tag  "${NEXUS_REGISTRY}/buy-02/${img}:${TAG}" \
                                 --tag  "${NEXUS_REGISTRY}/buy-02/${img}:latest" \
@@ -165,6 +173,16 @@ pipeline {
                             docker push "${NEXUS_REGISTRY}/buy-02/${img}:${TAG}"
                             docker push "${NEXUS_REGISTRY}/buy-02/${img}:latest"
                         done
+
+                        echo "──── Docker build: frontend (build #${TAG}) ────"
+                        docker build \
+                            --build-arg "NEXUS_DOCKER_PROXY=${NEXUS_DOCKER_PROXY}" \
+                            --file frontend/Dockerfile \
+                            --tag "${NEXUS_REGISTRY}/buy-02/frontend:${TAG}" \
+                            --tag "${NEXUS_REGISTRY}/buy-02/frontend:latest" \
+                            frontend
+                        docker push "${NEXUS_REGISTRY}/buy-02/frontend:${TAG}"
+                        docker push "${NEXUS_REGISTRY}/buy-02/frontend:latest"
 
                         docker logout "${NEXUS_REGISTRY}" || true
                     '''

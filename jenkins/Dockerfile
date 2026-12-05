@@ -1,8 +1,10 @@
-FROM jenkins/jenkins:2.580.2-jdk21
+ARG NEXUS_DOCKER_PROXY=localhost:8084
+FROM ${NEXUS_DOCKER_PROXY}/library/docker:27-cli AS docker_cli
+FROM ${NEXUS_DOCKER_PROXY}/jenkins/jenkins:2.580.2-jdk21
 
 USER root
 
-COPY --from=docker:27-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker_cli /usr/local/bin/docker /usr/local/bin/docker
 
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends \

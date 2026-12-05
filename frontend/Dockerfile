@@ -1,4 +1,5 @@
-FROM node:22-alpine AS build
+ARG NEXUS_DOCKER_PROXY=localhost:8084
+FROM ${NEXUS_DOCKER_PROXY}/library/node:22-alpine AS build
 
 WORKDIR /app
 
@@ -8,7 +9,7 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM nginx:1.27-alpine
+FROM ${NEXUS_DOCKER_PROXY}/library/nginx:1.27-alpine
 
 RUN apk add --no-cache openssl
 

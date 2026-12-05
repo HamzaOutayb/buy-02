@@ -11,7 +11,10 @@ services:
       - "8761:8761"
     environment:
       DOCKER_TLS_CERTDIR: ""
-    command: ["--host=tcp://0.0.0.0:2375", "--insecure-registry=nexus:8012"]
+    command:
+      - "--host=tcp://0.0.0.0:2375"
+      - "--insecure-registry=nexus:8083"
+      - "--insecure-registry=nexus:8084"
     volumes:
       - docker_data:/var/lib/docker
     healthcheck:
@@ -24,6 +27,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        NEXUS_DOCKER_PROXY: ${NEXUS_DOCKER_PROXY:-localhost:8084}
     image: mr-jenk/jenkins:dind
     container_name: jenkins
     restart: unless-stopped
@@ -71,6 +76,7 @@ services:
     ports:
       - "8099:8081"   # Nexus web UI / Maven API
       - "8083:8083"   # Docker hosted repository
+      - "8084:8084"   # Docker Hub proxy repository
 
 volumes:
   docker_data:
