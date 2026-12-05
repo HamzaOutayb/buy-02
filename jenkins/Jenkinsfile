@@ -144,13 +144,27 @@ pipeline {
                     ]) {
                         script {
                             def versionFile = 'jenkins/image-version.txt'
-                            def currentVersion = readFile(file: versionFile).trim()
-                            if (!(currentVersion ==~ /[0-9]+/)) {
-                                error "Invalid Docker image version in ${versionFile}: ${currentVersion}"
+                            env.DOCKER_IMAGE_VERSION = sh(
+                                script: '''
+                                    node <<'NODE'
+                                    const fs = require("node:fs");
+                                    const file = "jenkins/image-version.txt";
+                                    const currentVersion = fs.readFileSync(file, "utf8").trim();
+                                    if (!/^[0-9]+$/.test(currentVersion)) {
+                                        console.error(`Invalid Docker image version in ${file}: ${currentVersion}`);
+                                        process.exit(1);
+                                    }
+                                    const nextVersion = (BigInt(currentVersion) + 1n).toString();
+                                    fs.writeFileSync(file, `${nextVersion}\\n`);
+                                    console.log(nextVersion);
+                                    NODE
+                                ''',
+                                returnStdout: true
+                            ).trim()
+                            if (!(env.DOCKER_IMAGE_VERSION ==~ /[0-9]+/)) {
+                                error "Invalid incremented Docker image version: ${env.DOCKER_IMAGE_VERSION}"
                             }
-                            env.DOCKER_IMAGE_VERSION = (new BigInteger(currentVersion) + BigInteger.ONE).toString()
                             env.IMAGE_TAG = env.DOCKER_IMAGE_VERSION
-                            writeFile(file: versionFile, text: "${env.DOCKER_IMAGE_VERSION}\n")
 
                             sh '''
                                 set -eu
