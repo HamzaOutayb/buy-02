@@ -137,13 +137,17 @@ The Jenkins pipeline pushes images directly to the `docker-hosted` repository
 through its connector on port `8012`. The registry address used by the
 pipeline is `nexus:8012`. The Docker-in-Docker daemon trusts this HTTP registry
 as an insecure registry. The hosted repository can reject overwrites;
-therefore, CI publishes immutable build-number tags rather than overwriting
-`latest`.
+therefore, CI looks up the highest numeric tag already published for its six
+images and publishes the next number. The same numeric version is used for
+all six images; `latest` remains a local deployment alias and is not pushed to
+Nexus.
 
 ### Publish a Docker image
 
 The following example builds and pushes the `userService` image. The pipeline
-uses the Jenkins build number as its tag.
+uses the next numeric tag found from the Nexus `docker-hosted` repository,
+starting at `1` when no numeric tags exist. A Jenkins lock serializes version
+lookup and publishing across branches.
 
 ```bash
 export NEXUS_USERNAME=jenkins
@@ -163,9 +167,8 @@ docker push nexus:8012/buy-02/userservice:manual
 docker logout nexus:8012
 ```
 
-Use the unique build-number tag for deployments. Jenkins does not publish
-`latest`; if you need that mutable alias, enable redeployment in the
-`docker-hosted` repository and add a separate `latest` push.
+Use the numeric tag printed in the Jenkins build log to retrieve a published
+image. Jenkins does not push `latest`; deployment creates that alias locally.
 
 ### Retrieve an image from Nexus
 
@@ -181,7 +184,7 @@ printf '%s' "$NEXUS_PASSWORD" |
 docker pull nexus:8012/buy-02/userservice:10
 ```
 
-The `10` tag is an example build number; use a tag that exists in
+The `10` tag is an example version; use a tag that exists in
 `docker-hosted`. The Nexus components view shows the images and tags stored in
 the repository.
 
@@ -222,7 +225,7 @@ pipeline:
    release versions go to `maven-releases`.
 4. Builds the six backend images, pulling their base images through the Nexus
    Docker proxy, then logs in to `nexus:8012` and pushes each to
-   `docker-hosted` with its Jenkins build-number tag. Image names use the
+   `docker-hosted` with the next shared numeric tag. Image names use the
    lowercase service directory, for example
    `nexus:8012/buy-02/userservice:10`.
 5. Runs `jenkins/deploy.sh`; Docker Hub images used by its Compose deployment
@@ -230,8 +233,10 @@ pipeline:
 
 At present, `deploy.sh` builds backend and frontend images locally and starts
 those locally built images; it does not deploy the just-pushed Nexus tags.
+The deployment uses the same `DOCKER_IMAGE_VERSION` for its local build and
+tags those images `latest` locally, without pushing that mutable tag.
 The planned CD change is to make the Compose image references match the
-pipeline's Nexus paths, pull the selected build-number tags, and start the
+pipeline's Nexus paths, pull the selected numeric tags, and start the
 services without rebuilding, for example:
 
 ```bash
@@ -240,7 +245,7 @@ docker compose -f backend/docker-compose.yml up -d --no-build
 ```
 
 Before switching to this approach, align each Compose image name with the
-published image name and pass the same immutable build tag to both operations.
+published image name and pass the same immutable numeric tag to both operations.
 The current pipeline publishes six backend images but does not publish the
 frontend image; the frontend must also be published to Nexus or remain a
 separate local build in the deployment flow.

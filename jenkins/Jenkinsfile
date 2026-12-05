@@ -136,36 +136,106 @@ pipeline {
 
         stage('Build & Push Docker images') {
             steps {
-                withCredentials([
-                    usernamePassword(credentialsId: 'nexus-credentials',
-                                     usernameVariable: 'NEXUS_USERNAME',
-                                     passwordVariable: 'NEXUS_PASSWORD')
-                ]) {
-                    sh '''
-                        set -eu
+                lock(resource: 'buy-02-docker-publish') {
+                    withCredentials([
+                        usernamePassword(credentialsId: 'nexus-credentials',
+                                         usernameVariable: 'NEXUS_USERNAME',
+                                         passwordVariable: 'NEXUS_PASSWORD')
+                    ]) {
+                        script {
+                            env.DOCKER_IMAGE_VERSION = sh(
+                                script: '''
+                                    node -e '
+                                    const imagePaths = new Set([
+                                        "buy-02/server",
+                                        "buy-02/gateway",
+                                        "buy-02/userservice",
+                                        "buy-02/productservice",
+                                        "buy-02/mediaservice",
+                                        "buy-02/orderservice"
+                                    ]);
+                                    const auth = Buffer.from(
+                                        `${process.env.NEXUS_USERNAME}:${process.env.NEXUS_PASSWORD}`
+                                    ).toString("base64");
+                                    let continuationToken;
+                                    let highestVersion = 0n;
 
-                        # ── Log in to the Nexus Docker hosted registry ──
-                        echo "$NEXUS_PASSWORD" | \
-                            docker login "${NEXUS_REGISTRY}" \
-                                   -u "$NEXUS_USERNAME" --password-stdin
+                                    (async () => {
+                                        do {
+                                            const url = new URL(
+                                                `http://${process.env.NEXUS_HOST}/service/rest/v1/search`
+                                            );
+                                            url.searchParams.set("repository", "docker-hosted");
+                                            url.searchParams.set("format", "docker");
+                                            if (continuationToken) {
+                                                url.searchParams.set("continuationToken", continuationToken);
+                                            }
 
-                        TAG="${BUILD_NUMBER}"
+                                            const response = await fetch(url, {
+                                                headers: { Authorization: `Basic ${auth}` }
+                                            });
+                                            if (!response.ok) {
+                                                throw new Error(`Nexus tag search failed: HTTP ${response.status}`);
+                                            }
 
-                        for service in server gateway userService productService mediaService orderService; do
-                            # Map service dir → image name (lowercase)
-                            img=$(echo "$service" | tr '[:upper:]' '[:lower:]')
-                            echo "──── Docker build: ${img} (build #${TAG}) ────"
+                                            const page = await response.json();
+                                            if (!Array.isArray(page.items)) {
+                                                throw new Error("Nexus returned an invalid Docker tag search result");
+                                            }
 
-                            docker build \
-                                --file "backend/${service}/Dockerfile" \
-                                --tag  "${NEXUS_REGISTRY}/buy-02/${img}:${TAG}" \
-                                "backend/${service}"
+                                            for (const component of page.items) {
+                                                const name = component.name || "";
+                                                const path = component.group && !name.startsWith(`${component.group}/`)
+                                                    ? `${component.group}/${name}`
+                                                    : name;
+                                                if (imagePaths.has(path) && /^[0-9]+$/.test(component.version || "")) {
+                                                    const version = BigInt(component.version);
+                                                    if (version > highestVersion) highestVersion = version;
+                                                }
+                                            }
 
-                            docker push "${NEXUS_REGISTRY}/buy-02/${img}:${TAG}"
-                        done
+                                            continuationToken = page.continuationToken;
+                                        } while (continuationToken);
 
-                        docker logout "${NEXUS_REGISTRY}" || true
-                    '''
+                                        console.log((highestVersion + 1n).toString());
+                                    })().catch((error) => {
+                                        console.error(error.message);
+                                        process.exitCode = 1;
+                                    });
+                                    '
+                                ''',
+                                returnStdout: true
+                            ).trim()
+
+                            if (!(env.DOCKER_IMAGE_VERSION ==~ /[0-9]+/)) {
+                                error "Invalid Nexus-derived Docker image version: ${env.DOCKER_IMAGE_VERSION}"
+                            }
+                            env.IMAGE_TAG = env.DOCKER_IMAGE_VERSION
+
+                            sh '''
+                                set -eu
+
+                                echo "$NEXUS_PASSWORD" | \
+                                    docker login "${NEXUS_REGISTRY}" \
+                                           -u "$NEXUS_USERNAME" --password-stdin
+
+                                TAG="$DOCKER_IMAGE_VERSION"
+
+                                for service in server gateway userService productService mediaService orderService; do
+                                    img=$(echo "$service" | tr '[:upper:]' '[:lower:]')
+
+                                    docker build \
+                                        --file "backend/${service}/Dockerfile" \
+                                        --tag  "${NEXUS_REGISTRY}/buy-02/${img}:${TAG}" \
+                                        "backend/${service}"
+
+                                    docker push "${NEXUS_REGISTRY}/buy-02/${img}:${TAG}"
+                                done
+
+                                docker logout "${NEXUS_REGISTRY}" || true
+                            '''
+                        }
+                    }
                 }
             }
         }
