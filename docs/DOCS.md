@@ -136,12 +136,14 @@ use a local Maven settings file with a Nexus URL reachable from that machine.
 The Jenkins pipeline pushes images directly to the `docker-hosted` repository
 through its connector on port `8012`. The registry address used by the
 pipeline is `nexus:8012`. The Docker-in-Docker daemon is configured to trust
-this HTTP registry as an insecure registry.
+this HTTP registry as an insecure registry. The hosted repository can reject
+overwrites; therefore, CI publishes immutable build-number tags rather than
+overwriting `latest`.
 
 ### Publish a Docker image
 
 The following example builds and pushes the `userService` image. The pipeline
-uses the Jenkins build number as one tag and also pushes `latest`.
+uses the Jenkins build number as its tag.
 
 ```bash
 export NEXUS_USERNAME=jenkins
@@ -161,8 +163,9 @@ docker push nexus:8012/buy-02/userservice:manual
 docker logout nexus:8012
 ```
 
-Use a unique version or build-number tag for deployments; treat `latest` as a
-convenience tag rather than an immutable release identifier.
+Use the unique build-number tag for deployments. Jenkins does not publish
+`latest`; if you need that mutable alias, enable redeployment in the
+`docker-hosted` repository and add a separate `latest` push.
 
 ### Retrieve an image from Nexus
 
@@ -221,8 +224,8 @@ pipeline:
    `jenkins/settings.xml`. Snapshot artifacts go to `maven-snapshots`;
    release versions go to `maven-releases`.
 4. Logs in to `nexus:8012`, builds the six backend images, and pushes each to
-   `docker-hosted` with both the Jenkins build-number tag and `latest`. Image
-   names use the lowercase service directory, for example
+   `docker-hosted` with its Jenkins build-number tag. Image names use the
+   lowercase service directory, for example
    `nexus:8012/buy-02/userservice:10`.
 5. Runs `jenkins/deploy.sh`.
 
