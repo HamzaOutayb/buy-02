@@ -137,13 +137,15 @@ The Jenkins pipeline pushes images directly to the `docker-hosted` repository
 through its connector on port `8012`. The registry address used by the
 pipeline is `nexus:8012`. The Docker-in-Docker daemon trusts this HTTP registry
 as an insecure registry. The current numeric image version is stored in
-[`jenkins/image-version.txt`](../jenkins/image-version.txt). The pipeline
-increments it for each publish and uses the same tag for all six images;
-`latest` remains a local deployment alias and is not pushed to Nexus. The
-file starts at `0` for a new registry; before switching an existing registry,
-set it to the highest numeric tag already published. The pipeline changes this
-file only in its workspace, so commit or otherwise preserve the updated file
-after a build to carry the version forward.
+`/var/jenkins_home/image-version.txt` in Jenkins' persistent `jenkins_home`
+volume. If that file does not exist, the pipeline initializes it from
+[`jenkins/image-version.txt`](../jenkins/image-version.txt) in the checkout.
+It increments the persistent value for each publish and uses the same tag for
+all six images; `latest` remains a local deployment alias and is not pushed to
+Nexus. The seed file starts at `0` for a new registry; before switching an
+existing registry, set it to the highest numeric tag already published. The
+counter survives Jenkins container restarts as long as its named volume is
+preserved.
 
 ### Publish a Docker image
 

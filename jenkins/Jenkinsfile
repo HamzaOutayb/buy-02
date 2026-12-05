@@ -147,7 +147,10 @@ pipeline {
                                 script: '''
                                     node <<'NODE'
                                     const fs = require("node:fs");
-                                    const file = "jenkins/image-version.txt";
+                                    const file = "/var/jenkins_home/image-version.txt";
+                                    if (!fs.existsSync(file)) {
+                                        fs.copyFileSync("jenkins/image-version.txt", file);
+                                    }
                                     const currentVersion = fs.readFileSync(file, "utf8").trim();
                                     if (!/^[0-9]+$/.test(currentVersion)) {
                                         console.error(`Invalid Docker image version in ${file}: ${currentVersion}`);
