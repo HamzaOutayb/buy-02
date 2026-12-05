@@ -135,15 +135,23 @@ use a local Maven settings file with a Nexus URL reachable from that machine.
 
 The Jenkins pipeline pushes images directly to the `docker-hosted` repository
 through its connector on port `8012`. The registry address used by the
-pipeline is `nexus:8012`. The Docker-in-Docker daemon is configured to trust
-this HTTP registry as an insecure registry. The hosted repository can reject
-overwrites; therefore, CI publishes immutable build-number tags rather than
-overwriting `latest`.
+pipeline is `nexus:8012`. The Docker-in-Docker daemon trusts this HTTP registry
+as an insecure registry. The current numeric image version is stored in
+`/var/jenkins_home/image-version.txt` in Jenkins' persistent `jenkins_home`
+volume. If that file does not exist, the pipeline initializes it from
+[`jenkins/image-version.txt`](../jenkins/image-version.txt) in the checkout.
+It increments the persistent value for each publish and uses the same tag for
+all six images; `latest` remains a local deployment alias and is not pushed to
+Nexus. The seed file starts at `0` for a new registry; before switching an
+existing registry, set it to the highest numeric tag already published. The
+counter survives Jenkins container restarts as long as its named volume is
+preserved.
 
 ### Publish a Docker image
 
 The following example builds and pushes the `userService` image. The pipeline
-uses the Jenkins build number as its tag.
+reads and increments the version file (starting at `1`) while holding a Jenkins
+lock that serializes publishing across branches.
 
 ```bash
 export NEXUS_USERNAME=jenkins
@@ -163,9 +171,8 @@ docker push nexus:8012/buy-02/userservice:manual
 docker logout nexus:8012
 ```
 
-Use the unique build-number tag for deployments. Jenkins does not publish
-`latest`; if you need that mutable alias, enable redeployment in the
-`docker-hosted` repository and add a separate `latest` push.
+Use the numeric tag printed in the Jenkins build log to retrieve a published
+image. Jenkins does not push `latest`; deployment creates that alias locally.
 
 ### Retrieve an image from Nexus
 
@@ -181,7 +188,7 @@ printf '%s' "$NEXUS_PASSWORD" |
 docker pull nexus:8012/buy-02/userservice:10
 ```
 
-The `10` tag is an example build number; use a tag that exists in
+The `10` tag is an example version; use a tag that exists in
 `docker-hosted`. The Nexus components view shows the images and tags stored in
 the repository.
 
@@ -189,28 +196,25 @@ the repository.
 
 ### Docker Hub proxy and pull-through behavior
 
-For base images or other upstream images, use the connector for `docker-group`
-and configure that group with both `docker-hosted` and `docker-proxy`. The
-proxy repository must point to Docker Hub. Use a separate connector port for
-the group; `8012` is reserved for the hosted push endpoint in this setup.
+The Docker-in-Docker daemon used by Jenkins is configured with
+`nexus:8011` as its Docker registry mirror. Configure this connector for the
+`docker-proxy` repository, and configure that proxy to target Docker Hub.
+Docker Hub image references in Dockerfiles and Compose files can remain
+unqualified (for example, `maven:3.9-eclipse-temurin-17`): their pulls go
+through Nexus, which fetches and caches a missing image from Docker Hub.
+Port `8012` remains the hosted push endpoint.
 
-For example, after configuring the group connector, a pull can use its
-connector port:
+The `docker-group` repository should include both `docker-hosted` and
+`docker-proxy`. Its connector on port `8013` is available for explicitly
+addressed pulls, for example:
 
 ```bash
-docker pull nexus:<DOCKER_GROUP_PORT>/library/maven:3.9-eclipse-temurin-17
+docker pull nexus:8013/library/maven:3.9-eclipse-temurin-17
 ```
 
-When the requested image is not in the hosted repository or proxy cache,
-Nexus's Docker proxy fetches it from Docker Hub and caches it. The fallback is
-performed by the Nexus proxy/group, not by Docker automatically retrying
-Docker Hub after a failed request to the hosted-only `nexus:8012` endpoint.
-
-The current service Dockerfiles still name their build images directly (for
-example, `maven:3.9-eclipse-temurin-17`). Updating each Dockerfile to use the
-Nexus Docker-group endpoint is a follow-up; until then, their base-image pulls
-do not go through the Nexus proxy. Use the actual connector port and image
-path configured for `docker-group` when making that change.
+The mirror only applies to pulls made by the Jenkins Docker-in-Docker daemon.
+It does not configure the separate Docker daemon used to start the Jenkins
+Compose stack itself.
 
 ## Jenkins CI/CD publishing workflow
 
@@ -223,16 +227,20 @@ pipeline:
 3. Runs Maven `clean deploy` for each backend service using
    `jenkins/settings.xml`. Snapshot artifacts go to `maven-snapshots`;
    release versions go to `maven-releases`.
-4. Logs in to `nexus:8012`, builds the six backend images, and pushes each to
-   `docker-hosted` with its Jenkins build-number tag. Image names use the
+4. Builds the six backend images, pulling their base images through the Nexus
+   Docker proxy, then logs in to `nexus:8012` and pushes each to
+   `docker-hosted` with the next shared numeric tag. Image names use the
    lowercase service directory, for example
    `nexus:8012/buy-02/userservice:10`.
-5. Runs `jenkins/deploy.sh`.
+5. Runs `jenkins/deploy.sh`; Docker Hub images used by its Compose deployment
+   are also pulled through the Nexus proxy.
 
 At present, `deploy.sh` builds backend and frontend images locally and starts
 those locally built images; it does not deploy the just-pushed Nexus tags.
+The deployment uses the same `DOCKER_IMAGE_VERSION` for its local build and
+tags those images `latest` locally, without pushing that mutable tag.
 The planned CD change is to make the Compose image references match the
-pipeline's Nexus paths, pull the selected build-number tags, and start the
+pipeline's Nexus paths, pull the selected numeric tags, and start the
 services without rebuilding, for example:
 
 ```bash
@@ -241,7 +249,7 @@ docker compose -f backend/docker-compose.yml up -d --no-build
 ```
 
 Before switching to this approach, align each Compose image name with the
-published image name and pass the same immutable build tag to both operations.
+published image name and pass the same immutable numeric tag to both operations.
 The current pipeline publishes six backend images but does not publish the
 frontend image; the frontend must also be published to Nexus or remain a
 separate local build in the deployment flow.

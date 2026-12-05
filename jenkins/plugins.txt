@@ -3,6 +3,7 @@ email-ext
 git
 junit
 job-dsl
+lockable-resources
 nodejs
 workflow-aggregator
 sonar:2.19.0

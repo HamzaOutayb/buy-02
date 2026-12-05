@@ -5,7 +5,7 @@ repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 
 namespace=mr-jenk
-release="build-${BUILD_NUMBER:-$(date +%Y%m%d%H%M%S)}"
+release="${DOCKER_IMAGE_VERSION:-build-${BUILD_NUMBER:-$(date +%Y%m%d%H%M%S)}}"
 services='server user order product media gateway frontend'
 
 rollback() {

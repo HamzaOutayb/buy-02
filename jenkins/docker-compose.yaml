@@ -11,9 +11,16 @@ services:
       - "8761:8761"
     environment:
       DOCKER_TLS_CERTDIR: ""
-    command: ["--host=tcp://0.0.0.0:2375", "--insecure-registry=nexus:8012"]
+    command:
+      - "--host=tcp://0.0.0.0:2375"
+      - "--registry-mirror=http://nexus:8011"
+      - "--insecure-registry=nexus:8011"
+      - "--insecure-registry=nexus:8012"
     volumes:
       - docker_data:/var/lib/docker
+    depends_on:
+      nexus:
+        condition: service_started
     healthcheck:
       test: ["CMD", "docker", "info"]
       interval: 5s
@@ -70,7 +77,9 @@ services:
       - nexus-data:/nexus-data
     ports:
       - "8099:8081"   # Nexus web UI / Maven API
-      - "8083:8083"   # Docker hosted repository
+      - "8011:8011"   # Docker proxy repository
+      - "8012:8012"   # Docker hosted repository
+      - "8013:8013"   # Docker group repository
 
 volumes:
   docker_data:

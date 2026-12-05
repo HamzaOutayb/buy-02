@@ -136,36 +136,62 @@ pipeline {
 
         stage('Build & Push Docker images') {
             steps {
-                withCredentials([
-                    usernamePassword(credentialsId: 'nexus-credentials',
-                                     usernameVariable: 'NEXUS_USERNAME',
-                                     passwordVariable: 'NEXUS_PASSWORD')
-                ]) {
-                    sh '''
-                        set -eu
+                lock(resource: 'buy-02-docker-publish') {
+                    withCredentials([
+                        usernamePassword(credentialsId: 'nexus-credentials',
+                                         usernameVariable: 'NEXUS_USERNAME',
+                                         passwordVariable: 'NEXUS_PASSWORD')
+                    ]) {
+                        script {
+                            env.DOCKER_IMAGE_VERSION = sh(
+                                script: '''
+                                    node <<'NODE'
+                                    const fs = require("node:fs");
+                                    const file = "/var/jenkins_home/image-version.txt";
+                                    if (!fs.existsSync(file)) {
+                                        fs.copyFileSync("jenkins/image-version.txt", file);
+                                    }
+                                    const currentVersion = fs.readFileSync(file, "utf8").trim();
+                                    if (!/^[0-9]+$/.test(currentVersion)) {
+                                        console.error(`Invalid Docker image version in ${file}: ${currentVersion}`);
+                                        process.exit(1);
+                                    }
+                                    const nextVersion = (BigInt(currentVersion) + 1n).toString();
+                                    fs.writeFileSync(file, `${nextVersion}\\n`);
+                                    console.log(nextVersion);
+NODE
+                                ''',
+                                returnStdout: true
+                            ).trim()
+                            if (!(env.DOCKER_IMAGE_VERSION ==~ /[0-9]+/)) {
+                                error "Invalid incremented Docker image version: ${env.DOCKER_IMAGE_VERSION}"
+                            }
+                            env.IMAGE_TAG = env.DOCKER_IMAGE_VERSION
 
-                        # ── Log in to the Nexus Docker hosted registry ──
-                        echo "$NEXUS_PASSWORD" | \
-                            docker login "${NEXUS_REGISTRY}" \
-                                   -u "$NEXUS_USERNAME" --password-stdin
+                            sh '''
+                                set -eu
 
-                        TAG="${BUILD_NUMBER}"
+                                echo "$NEXUS_PASSWORD" | \
+                                    docker login "${NEXUS_REGISTRY}" \
+                                           -u "$NEXUS_USERNAME" --password-stdin
 
-                        for service in server gateway userService productService mediaService orderService; do
-                            # Map service dir → image name (lowercase)
-                            img=$(echo "$service" | tr '[:upper:]' '[:lower:]')
-                            echo "──── Docker build: ${img} (build #${TAG}) ────"
+                                TAG="$DOCKER_IMAGE_VERSION"
 
-                            docker build \
-                                --file "backend/${service}/Dockerfile" \
-                                --tag  "${NEXUS_REGISTRY}/buy-02/${img}:${TAG}" \
-                                "backend/${service}"
+                                for service in server gateway userService productService mediaService orderService; do
+                                    img=$(echo "$service" | tr '[:upper:]' '[:lower:]')
 
-                            docker push "${NEXUS_REGISTRY}/buy-02/${img}:${TAG}"
-                        done
+                                    docker build \
+                                        --file "backend/${service}/Dockerfile" \
+                                        --tag  "${NEXUS_REGISTRY}/buy-02/${img}:${TAG}" \
+                                        "backend/${service}"
 
-                        docker logout "${NEXUS_REGISTRY}" || true
-                    '''
+                                    docker push "${NEXUS_REGISTRY}/buy-02/${img}:${TAG}"
+                                done
+
+                                docker logout "${NEXUS_REGISTRY}" || true
+                            '''
+                        }
+                    }
                 }
             }
         }
