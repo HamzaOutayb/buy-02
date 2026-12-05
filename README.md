@@ -282,7 +282,7 @@ The project follows CI/CD and code quality practices.
 2. **Build:** Parallel builds of all microservices and frontend.
 3. **Test:** Unit and integration tests with JaCoCo XML reports.
 4. **Quality Gate:** SonarQube analysis for security vulnerabilities, code smells, duplication, and test coverage.
-5. **Package & Deploy:** Containerization and deployment preparation.
+5. **Package & Deploy:** Build and push all application images to Nexus, record their registry digests, then deploy by digest.
 
 ### Running Jenkins & SonarQube Locally
 
@@ -292,11 +292,19 @@ cp jenkins/.env.example jenkins/.env
 
 Update `jenkins/.env` with your credentials and `SONAR_TOKEN`.
 
-Then start the environment:
+Start Nexus first and configure a writable Docker hosted repository on port `8008` and a Docker Hub proxy repository on port `8009` (remote URL `https://registry-1.docker.io`):
+
+```bash
+docker compose -f jenkins/docker-compose.yaml up -d nexus
+```
+
+Then build and start Jenkins and the supporting services:
 
 ```bash
 docker compose -f jenkins/docker-compose.yaml up --build
 ```
+
+Jenkins records immutable image references in `image-digests.env` after each push and deployment pulls those exact digests. Port `8008` must be a hosted repository because Nexus group repositories do not accept pushes.
 
 ### Access CI/CD Tools
 

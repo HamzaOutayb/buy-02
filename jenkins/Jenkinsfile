@@ -21,8 +21,9 @@ pipeline {
         SERVICES            = 'server gateway userService productService mediaService orderService'
         IMAGE_NAMESPACE     = 'mr-jenk'
         NEXUS_HOST          = 'nexus:8081'
-        NEXUS_DOCKER_PORT   = '8012'
+        NEXUS_DOCKER_PORT   = '8008'
         NEXUS_REGISTRY      = "nexus:${NEXUS_DOCKER_PORT}"
+        NEXUS_DOCKER_PROXY  = 'nexus:8009'
         NEXUS_MAVEN_PUBLIC  = "http://${NEXUS_HOST}/repository/maven-public/"
         NEXUS_MAVEN_SNAP    = "http://${NEXUS_HOST}/repository/maven-snapshots/"
         NEXUS_MAVEN_REL     = "http://${NEXUS_HOST}/repository/maven-releases/"
@@ -150,19 +151,53 @@ pipeline {
                                    -u "$NEXUS_USERNAME" --password-stdin
 
                         TAG="${BUILD_NUMBER}"
+                        DIGEST_MANIFEST='image-digests.env'
+                        : > "$DIGEST_MANIFEST"
 
-                        for service in server gateway userService productService mediaService orderService; do
-                            # Map service dir → image name (lowercase)
-                            img=$(echo "$service" | tr '[:upper:]' '[:lower:]')
-                            echo "──── Docker build: ${img} (build #${TAG}) ────"
+                        # Save the pushed image's immutable digest for deployment.
+                        push_image() {
+                            repository=$1
+                            image_variable=$2
+                            if ! push_output=$(docker push "${repository}:${TAG}" 2>&1); then
+                                echo "Failed to push ${repository}:${TAG}" >&2
+                                return 1
+                            fi
+                            digest=$(printf '%s\n' "$push_output" | grep -o 'sha256:[[:xdigit:]]*' | tail -n 1)
+                            if [ -z "$digest" ]; then
+                                echo "No digest returned for ${repository}:${TAG}" >&2
+                                return 1
+                            fi
+                            printf '%s=%s@%s\n' "$image_variable" "$repository" "$digest" >> "$DIGEST_MANIFEST"
+                            # :latest is only a convenience tag; deployment uses the saved digest.
+                            if ! docker push "${repository}:latest" >/dev/null 2>&1; then
+                                echo "Failed to push ${repository}:latest" >&2
+                                return 1
+                            fi
+                        }
 
+                        build_and_push() {
+                            service=$1
+                            image=$2
+                            image_variable=$3
+                            context=$4
+                            repository="${NEXUS_REGISTRY}/buy-02/${image}"
+                            echo "Building ${image} (build #${TAG})"
                             docker build \
-                                --file "backend/${service}/Dockerfile" \
-                                --tag  "${NEXUS_REGISTRY}/buy-02/${img}:${TAG}" \
-                                "backend/${service}"
+                                --build-arg "NEXUS_DOCKER_PROXY=${NEXUS_DOCKER_PROXY}" \
+                                --file "${context}/Dockerfile" \
+                                --tag "${repository}:${TAG}" \
+                                --tag "${repository}:latest" \
+                                "$context"
+                            push_image "$repository" "$image_variable"
+                        }
 
-                            docker push "${NEXUS_REGISTRY}/buy-02/${img}:${TAG}"
-                        done
+                        build_and_push server server SERVER_IMAGE backend/server
+                        build_and_push gateway gateway GATEWAY_IMAGE backend/gateway
+                        build_and_push userService user USER_IMAGE backend/userService
+                        build_and_push productService product PRODUCT_IMAGE backend/productService
+                        build_and_push mediaService media MEDIA_IMAGE backend/mediaService
+                        build_and_push orderService order ORDER_IMAGE backend/orderService
+                        build_and_push frontend frontend FRONTEND_IMAGE frontend
 
                         docker logout "${NEXUS_REGISTRY}" || true
                     '''
@@ -196,7 +231,7 @@ pipeline {
                                     pattern: 'backend/**/target/site/jacoco/jacoco.xml']]
         }
         success {
-            archiveArtifacts artifacts: 'frontend/dist/**,backend/*/target/*.jar',
+            archiveArtifacts artifacts: 'frontend/dist/**,backend/*/target/*.jar,image-digests.env',
                              allowEmptyArchive: true
             script {
                 if (env.CI_EMAIL_TO) {
