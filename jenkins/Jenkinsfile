@@ -159,11 +159,9 @@ pipeline {
                             docker build \
                                 --file "backend/${service}/Dockerfile" \
                                 --tag  "${NEXUS_REGISTRY}/buy-02/${img}:${TAG}" \
-                                --tag  "${NEXUS_REGISTRY}/buy-02/${img}:latest" \
                                 "backend/${service}"
 
                             docker push "${NEXUS_REGISTRY}/buy-02/${img}:${TAG}"
-                            docker push "${NEXUS_REGISTRY}/buy-02/${img}:latest"
                         done
 
                         docker logout "${NEXUS_REGISTRY}" || true
